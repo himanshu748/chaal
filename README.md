@@ -10,6 +10,12 @@ seconds** and 49.2 million environment steps.
 Built for the AMD AI DevMaster Hackathon, Track 3: Physical AI. Simulation is
 Genesis on its `gs.amdgpu` backend, learning is PPO via rsl_rl, both on ROCm.
 
+## Watch it walk
+
+**[youtu.be/MQitVuttx-w](https://youtu.be/MQitVuttx-w)**, 3 m 37 s. Four gaits
+rendered from the trained checkpoint, then the measured results. The same file
+is committed here as `demo-video.mp4`.
+
 ## Run it
 
 Genesis needs an OpenGL platform to build a scene even when nothing is rendered,
