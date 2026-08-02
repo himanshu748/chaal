@@ -107,10 +107,8 @@ steps** for the headline run, all produced on the Radeon during the 8 minutes 41
 seconds of training.
 
 The only external asset is the Unitree Go2 URDF, which ships inside the Genesis
-wheel, so the project has no download step at all. This turned out to matter:
-the Radeon Cloud instance sits in mainland China, where `github.com` refuses
-connections and `huggingface.co` times out, so any project depending on fetching
-assets at runtime would not have run there without a mirror.
+wheel, so evaluation has no runtime download step. This removes an external
+dependency and keeps offline evaluation reproducible.
 
 Evaluation uses no dataset either. Protocol v2 precomputes one command schedule
 outside Genesis, replays it under every physical perturbation, and stores the
