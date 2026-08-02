@@ -1,4 +1,7 @@
 {
+  "protocol": "legacy-unpaired-v1",
+  "status": "superseded",
+  "warning": "These 10-second conditions did not replay a precomputed paired command schedule. Rerun `chaal evaluate` to replace this file with protocol chaal-robustness-paired-v2 before using the table for claims.",
   "checkpoint": "runs/go2-4096/model_499.pt",
   "base_trunk_mass_kg": 6.923,
   "device": "gfx1100",

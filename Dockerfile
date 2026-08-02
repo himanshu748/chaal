@@ -5,7 +5,7 @@
 # Genesis builds an offscreen renderer during scene.build() whether or not
 # anything is being rendered. Without libEGL every run dies with a PyOpenGL
 # AttributeError that says nothing about the cause. See docs/upstream.md.
-FROM rocm/pytorch:latest
+FROM rocm/pytorch:rocm7.2.4_ubuntu24.04_py3.12_pytorch_release_2.10.0
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYOPENGL_PLATFORM=egl
@@ -21,6 +21,9 @@ WORKDIR /opt/chaal
 COPY pyproject.toml README.md ./
 COPY chaal ./chaal
 COPY scripts ./scripts
+COPY checkpoints ./checkpoints
+COPY bench-results ./bench-results
+COPY tests ./tests
 
 # genesis-world does not declare torch, on purpose: it expects you to bring the
 # build that matches your accelerator. The base image already has the ROCm one,

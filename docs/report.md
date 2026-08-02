@@ -112,8 +112,9 @@ the Radeon Cloud instance sits in mainland China, where `github.com` refuses
 connections and `huggingface.co` times out, so any project depending on fetching
 assets at runtime would not have run there without a mirror.
 
-Evaluation uses no dataset either. Each condition in section 5 replays the same
-commands under a different physical perturbation.
+Evaluation uses no dataset either. Protocol v2 precomputes one command schedule
+outside Genesis, replays it under every physical perturbation, and stores the
+schedule fingerprint with the results.
 
 ## 4. How the Radeon is used
 
@@ -128,7 +129,7 @@ commands under a different physical perturbation.
 Every stage of the pipeline runs on the single GPU. There is no second device
 and no CPU fallback anywhere in the training loop.
 
-### 4.1 Headline training run
+### 4.1 Seed-1 reference training run
 
 | | |
 |---|---|
@@ -141,8 +142,12 @@ and no CPU fallback anywhere in the training loop.
 | Final mean reward | 811.94 |
 | Mean episode length | 999.78 of 1000 |
 
-The learning curve is monotonic: -11.0, 21.6, 190.2, 549.3, 636.8, 689.2, 734.6,
-725.8, 762.2, 778.6, ending at 811.9.
+This is one seed, so it establishes a reference run rather than uncertainty.
+`chaal train-seeds` launches independent seeds in fresh processes and writes
+every run plus mean, sample standard deviation, minimum and maximum.
+
+The learning curve climbs strongly overall but is not monotonic: -11.0, 21.6,
+190.2, 549.3, 636.8, 689.2, 734.6, 725.8, 762.2, 778.6, ending at 811.9.
 
 As section 1 warned, a mean episode length of 999.78 out of 1000 is exactly what
 a robot that has learned to stand still would produce. The reward decomposition
@@ -180,6 +185,12 @@ parallelism buys simulation throughput that the learner cannot consume. This is
 worth knowing before choosing a configuration, and it is invisible if you
 benchmark only the simulator, which is the usual thing to publish.
 
+The repository now includes `chaal bench-update`, which screens PPO mini-batch
+counts at the 8192-environment crossover while holding rollout data and five
+learning epochs fixed. This directly tests the learner bottleneck. Throughput
+alone does not select a new default; any faster profile must also pass the
+multi-seed convergence protocol.
+
 The second reading is that **memory is not the constraint anyone should be
 planning around here**. The largest configuration, 32768 robots stepping in
 parallel, peaks at 3.42 GB on a 48 GB card. The limit is arithmetic in the
@@ -194,34 +205,35 @@ throughput quoted anywhere in this report is always the training one.
 ## 5. Generalisation and robustness
 
 Training randomises the velocity command and nothing else. Mass, friction and
-external disturbances are never varied during training, so every condition below
-except the baseline is genuinely off-distribution. 512 environments, 10 simulated
-seconds per condition, one policy.
+external disturbances are never varied during training, so every perturbation
+is off-distribution.
 
-| condition | survival | tracking error | return |
-|---|---|---|---|
-| baseline | 99.8% | 0.096 m/s | 477.1 |
-| payload 3 kg | 100.0% | 0.106 m/s | 470.0 |
-| payload 6 kg | 99.8% | 0.123 m/s | 450.7 |
-| friction 0.5 | 100.0% | 0.113 m/s | 466.0 |
-| friction 0.3 | 97.9% | 0.175 m/s | 431.0 |
-| friction 0.2 | 91.2% | 0.288 m/s | 363.3 |
-| push 0.5 m/s | 99.8% | 0.117 m/s | 462.4 |
-| push 1.0 m/s | 98.6% | 0.147 m/s | 444.3 |
+The original table used 512 environments for 10 simulated seconds. Its commands
+were resampled by the environment after each reset, so conditions did not replay
+the same commands despite the documentation saying they did. Those values are
+retained in `bench-results/robustness.json` with protocol
+`legacy-unpaired-v1`, but they are superseded and are not quoted as current
+results here.
 
-Degradation is graceful and monotonic in every axis. A 6 kg payload, on a robot
-of roughly 15 kg, costs 28% of tracking accuracy and essentially no falls. The
-policy holds up until friction drops to 0.2, where it starts to lose footing.
+Protocol `chaal-robustness-paired-v2` fixes the comparison in four ways:
 
-Metrics are masked by whether a robot is still standing, so a fallen robot stops
-accruing credit rather than contributing a flattering tracking error while lying
-still.
+- evaluates the full 20-second episode;
+- generates one deterministic command schedule outside the simulator and
+  injects it into every condition;
+- uses one paired push-direction schedule for both push magnitudes;
+- stores the evaluation seed and SHA-256 fingerprints of both schedules.
+
+Metrics remain masked after a fall, and tracking error is pooled across alive
+robot-steps rather than averaging short and long survivors equally. Run `chaal
+evaluate checkpoints/go2-4096-model_499.pt --seconds 20 --eval-seed 2026` on
+Radeon to replace the superseded file. No v2 numerical claim is made before that
+rerun.
 
 ## 6. Contributions
 
 ### 6.1 A silent no-op that produced a false robustness result
 
-The first version of the friction rows above showed a "low friction" condition
+The first version of the robustness experiment showed a "low friction" condition
 scoring **identically to baseline**, 0.095 m/s tracking error against 0.095, and
 478.0 return against 478.6. That is not what a slippery floor does.
 
@@ -230,8 +242,10 @@ The cause: `robot.set_friction(0.2)` does change the robot's own geometry from
 a contact pair by taking the larger of the two surfaces' values** and the ground
 plane was still at its default of 1.0.
 
-Confirmed by direct measurement rather than by reading code, since the rule is
-in compiled kernels:
+The historical exploratory sweep produced the following values. It established
+the silent max-combination failure, but it also predates the paired v2 command
+protocol, so the corrected `scripts/friction_probe.py` must be rerun before the
+quantitative differences are treated as current:
 
 | robot mu | plane mu | survival | tracking error |
 |---|---|---|---|
@@ -240,8 +254,9 @@ in compiled kernels:
 | 1.0 | 0.2 | 1.000 | 0.0960 m/s |
 | 0.2 | 0.2 | 0.898 | 0.2977 m/s |
 
-Either surface alone reproduces the baseline to three decimals. Both together
-cost ten points of survival and triple the tracking error.
+In that exploratory run, either surface alone reproduced the baseline to three
+decimals while changing both surfaces produced a large response. The qualitative
+max-combination defect is the contribution; v2 will provide the paired numbers.
 
 This is worth reporting because of how it fails. It does not raise, it does not
 warn, and it returns a plausible number. Any domain-randomisation sweep that
@@ -271,7 +286,7 @@ an argument:
 [genesis-world#3145](https://github.com/Genesis-Embodied-AI/genesis-world/pull/3145)
 probes the EGL library where the platform plugin is already validated, and
 reports the cause with the packages that fix it and the OSMesa alternative,
-keeping the original error as `__cause__`.
+keeping the original error as `__cause__`. The patch has since been merged.
 
 This is why Chaal keeps rendering out of the training path entirely, and why
 `chaal doctor` checks for a GL platform before any GPU time is spent.
@@ -280,7 +295,7 @@ This is why Chaal keeps rendering out of the training path entirely, and why
 
 | what | where |
 |---|---|
-| An actionable error when the EGL library cannot be loaded | [genesis-world#3145](https://github.com/Genesis-Embodied-AI/genesis-world/pull/3145) (pull request) |
+| An actionable error when the EGL library cannot be loaded | [genesis-world#3145](https://github.com/Genesis-Embodied-AI/genesis-world/pull/3145) (merged pull request) |
 | Unactionable GL error on ROCm containers, with reproduction | [genesis-world#3129](https://github.com/Genesis-Embodied-AI/genesis-world/issues/3129) (issue, closed as intended) |
 | Measured evidence for the friction max-combination problem | [genesis-world#2718](https://github.com/Genesis-Embodied-AI/genesis-world/issues/2718#issuecomment-5121670728) (comment) |
 
@@ -315,8 +330,9 @@ alone.
 | Demo video | `demo-video.mp4` |
 | Supplementary | `docs/upstream.md`, `bench-results/*.json` |
 
-Every number quoted here is reproducible with the three commands in the README,
-and the raw JSON behind each table is committed rather than transcribed.
+Every current number quoted here has committed raw evidence. Superseded v1 files
+remain clearly labelled for provenance, and the README gives the exact commands
+that replace them with paired v2 and multi-seed results.
 
 ## 8. Team
 

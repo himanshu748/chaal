@@ -73,7 +73,7 @@ probes the library where the plugin is already being validated, and reports the
 cause with the packages above and the OSMesa alternative. Verified against both
 shapes a failed `dlopen` takes, the `AttributeError` at the top of this section
 and the `ImportError: Unable to load EGL library` that current PyOpenGL raises
-instead.
+instead. The pull request has since been merged.
 
 ---
 
@@ -92,7 +92,8 @@ That does change the robot's own geoms, from 1.0 to 0.2, and it changes contact
 friction not at all, because **Genesis resolves a contact pair by taking the
 larger of the two geoms' friction values** and the ground plane is still at 1.0.
 
-Measured, same policy and same seed, 512 environments, 10 simulated seconds:
+Historical exploratory measurement, same policy and global seed, 512
+environments, 10 simulated seconds:
 
 | robot mu | plane mu | survival | tracking error |
 |---|---|---|---|
@@ -101,8 +102,12 @@ Measured, same policy and same seed, 512 environments, 10 simulated seconds:
 | 1.0 | 0.2 | 1.000 | 0.0960 m/s |
 | 0.2 | 0.2 | **0.898** | **0.2977 m/s** |
 
-Setting either surface alone reproduces the baseline to three decimal places.
-Setting both drops survival by ten points and triples tracking error.
+This sweep predates Chaal's paired command protocol, so the exact differences
+are retained as provenance rather than current quantitative claims. The large
+response only when both surfaces changed exposed the silent max-combination
+failure. The corrected `scripts/friction_probe.py` now generates the same
+deterministic commands for every row over a full 20-second episode and writes
+`bench-results/friction-probe-v2.json`. It should be rerun for v2 numbers.
 
 The failure mode is publishing "our policy is robust to low friction" on the
 strength of the second row, which is the baseline measured twice. Any

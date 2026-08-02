@@ -60,7 +60,12 @@ def sim_throughput(num_envs: int, steps: int = 200, backend: str = "amdgpu") -> 
     }
 
 
-def train_throughput(num_envs: int, iterations: int = 10, backend: str = "amdgpu") -> dict:
+def train_throughput(
+    num_envs: int,
+    iterations: int = 10,
+    backend: str = "amdgpu",
+    num_mini_batches: int = 4,
+) -> dict:
     """A full PPO iteration, rollout plus update, which is what training costs."""
     from rsl_rl.runners import OnPolicyRunner
 
@@ -68,7 +73,7 @@ def train_throughput(num_envs: int, iterations: int = 10, backend: str = "amdgpu
 
     gs = _fresh(backend)
     env = Go2LocomotionEnv(num_envs=num_envs)
-    cfg = train_config(iterations)
+    cfg = train_config(iterations, num_mini_batches=num_mini_batches)
     runner = OnPolicyRunner(env, cfg, log_dir=None, device=str(env.device))
 
     torch.cuda.synchronize()
@@ -83,6 +88,8 @@ def train_throughput(num_envs: int, iterations: int = 10, backend: str = "amdgpu
         "num_envs": num_envs,
         "iterations": iterations,
         "num_steps_per_env": cfg["num_steps_per_env"],
+        "num_learning_epochs": cfg["algorithm"]["num_learning_epochs"],
+        "num_mini_batches": num_mini_batches,
         "wall_seconds": round(dt, 3),
         "seconds_per_iteration": round(dt / iterations, 3),
         "env_steps_per_second": round(steps / dt, 1),
@@ -110,6 +117,7 @@ def sweep(
         )
 
     result = {
+        "protocol": "chaal-scaling-sim-and-train-v1",
         "device": torch.cuda.get_device_properties(0).gcnArchName,
         "vram_gb": round(torch.cuda.get_device_properties(0).total_memory / 2**30, 1),
         "torch": torch.__version__,
@@ -121,5 +129,55 @@ def sweep(
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(result, indent=2) + "\n")
     print(f"wrote {p}")
+    print("CHAAL_DONE")
+    return result
+
+
+def sweep_update_batching(
+    num_envs: int = 8192,
+    mini_batches: tuple[int, ...] = (1, 2, 4, 8),
+    iterations: int = 10,
+    out: str = "bench-results/update-batching.json",
+    backend: str = "amdgpu",
+) -> dict:
+    """Measure PPO update batching at the simulator-to-learner crossover.
+
+    Every profile keeps five learning epochs and the same rollout data. This is
+    a throughput screen, not a learning-quality result; candidates still need
+    the multi-seed training protocol before becoming a default.
+    """
+    if not mini_batches or any(value < 1 for value in mini_batches):
+        raise ValueError("mini_batches must contain positive integers")
+
+    rows = []
+    for count in mini_batches:
+        row = train_throughput(
+            num_envs,
+            iterations=iterations,
+            backend=backend,
+            num_mini_batches=count,
+        )
+        rows.append(row)
+        print(
+            f"mini_batches={count:<2} train={row['env_steps_per_second']:>12,.0f}/s  "
+            f"{row['seconds_per_iteration']:.3f}s/iter",
+            flush=True,
+        )
+
+    result = {
+        "protocol": "chaal-ppo-update-batching-v1",
+        "num_envs": num_envs,
+        "iterations": iterations,
+        "fixed_learning_epochs": 5,
+        "caveat": (
+            "Throughput alone does not select a training default. Validate any "
+            "candidate with the multi-seed convergence protocol."
+        ),
+        "rows": rows,
+    }
+    path = Path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=2) + "\n")
+    print(f"wrote {path}")
     print("CHAAL_DONE")
     return result

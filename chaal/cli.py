@@ -61,6 +61,27 @@ def train(
     run(num_envs=num_envs, max_iterations=iterations, seed=seed, log_dir=log_dir)
 
 
+@app.command("train-seeds")
+def train_seeds(
+    seeds: str = "1,2,3",
+    num_envs: int = 4096,
+    iterations: int = 500,
+    log_root: str = "runs/go2",
+    out: str = "bench-results/training-multiseed.json",
+) -> None:
+    """Train independent seeds in fresh processes and report mean plus spread."""
+    from .train import run_many
+
+    parsed = tuple(int(value.strip()) for value in seeds.split(",") if value.strip())
+    run_many(
+        seeds=parsed,
+        num_envs=num_envs,
+        max_iterations=iterations,
+        log_root=log_root,
+        out=out,
+    )
+
+
 @app.command()
 def bench(
     envs: str = "256,512,1024,2048,4096,8192",
@@ -72,16 +93,43 @@ def bench(
     sweep(env_counts=tuple(int(x) for x in envs.split(",")), out=out)
 
 
+@app.command("bench-update")
+def bench_update(
+    num_envs: int = 8192,
+    mini_batches: str = "1,2,4,8",
+    iterations: int = 10,
+    out: str = "bench-results/update-batching.json",
+) -> None:
+    """Screen PPO mini-batch counts where the learner becomes the bottleneck."""
+    from .bench import sweep_update_batching
+
+    parsed = tuple(int(value.strip()) for value in mini_batches.split(",") if value.strip())
+    sweep_update_batching(
+        num_envs=num_envs,
+        mini_batches=parsed,
+        iterations=iterations,
+        out=out,
+    )
+
+
 @app.command()
 def evaluate(
     checkpoint: str,
     num_envs: int = 512,
     out: str = "bench-results/robustness.json",
+    seconds: float = 20.0,
+    eval_seed: int = 2026,
 ) -> None:
-    """Score a trained policy under payload, friction and push perturbations."""
+    """Run the paired full-episode robustness protocol."""
     from .eval import run_all
 
-    run_all(checkpoint=checkpoint, num_envs=num_envs, out=out)
+    run_all(
+        checkpoint=checkpoint,
+        num_envs=num_envs,
+        out=out,
+        seconds=seconds,
+        eval_seed=eval_seed,
+    )
 
 
 if __name__ == "__main__":

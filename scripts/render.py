@@ -27,7 +27,9 @@ env = Go2LocomotionEnv(num_envs=1, add_camera=True)
 policy = load_policy(ckpt, env)
 
 obs, _ = env.reset()
-env.commands[:] = torch.tensor(cmd, device=env.device)
+env.auto_resample_commands = False
+env.set_commands(torch.tensor([cmd], device=env.device))
+obs = env.get_observations()
 
 # Genesis 1.3.0 takes the filename and fps up front; stop_recording() takes
 # no arguments. fps must divide 1/dt or it is silently reduced.
@@ -37,9 +39,6 @@ with torch.no_grad():
     for _ in range(steps):
         action = policy(obs)
         obs, _, _, _ = env.step(action)
-        # Hold the command fixed: the point of the clip is one clear gait, not
-        # the resampling the training env does.
-        env.commands[:] = torch.tensor(cmd, device=env.device)
         pos = env.base_pos[0].tolist()
         env.camera.set_pose(
             pos=(pos[0] + 2.0, pos[1] - 2.0, pos[2] + 0.8),

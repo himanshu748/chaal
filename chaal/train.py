@@ -13,6 +13,8 @@ that is the knob `chaal bench` sweeps against GPU throughput.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -20,9 +22,14 @@ import torch
 
 from .config import RobotConfig, RunConfig, TaskConfig
 from .env import Go2LocomotionEnv
+from .results import aggregate_seed_summaries
 
 
-def train_config(max_iterations: int, experiment: str = "chaal-go2") -> dict:
+def train_config(
+    max_iterations: int,
+    experiment: str = "chaal-go2",
+    num_mini_batches: int = 4,
+) -> dict:
     return {
         "num_steps_per_env": 24,
         "save_interval": 100,
@@ -31,7 +38,7 @@ def train_config(max_iterations: int, experiment: str = "chaal-go2") -> dict:
         "algorithm": {
             "class_name": "PPO",
             "num_learning_epochs": 5,
-            "num_mini_batches": 4,
+            "num_mini_batches": num_mini_batches,
             "clip_param": 0.2,
             "gamma": 0.99,
             "lam": 0.95,
@@ -91,6 +98,7 @@ def run(
 
     total_steps = steps_per_iter * max_iterations
     summary = {
+        "protocol": "chaal-training-seed-v1",
         "num_envs": num_envs,
         "iterations": max_iterations,
         "steps_per_iter": steps_per_iter,
@@ -108,3 +116,57 @@ def run(
     print(json.dumps(summary, indent=2))
     print("CHAAL_DONE")
     return summary
+
+
+def run_many(
+    seeds: tuple[int, ...] = (1, 2, 3),
+    num_envs: int = 4096,
+    max_iterations: int = 500,
+    log_root: str = "runs/go2",
+    out: str = "bench-results/training-multiseed.json",
+) -> dict:
+    """Train independent seeds in fresh processes, then aggregate their summaries.
+
+    Genesis and the ROCm allocator both retain process-level state, so a new
+    process per seed is the reproducible boundary and releases every GPU
+    allocation between runs.
+    """
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise ValueError("provide one or more unique seeds")
+
+    summaries = []
+    for seed in seeds:
+        seed_dir = f"{log_root}-seed-{seed}"
+        cmd = [
+            sys.executable,
+            "-m",
+            "chaal.cli",
+            "train",
+            "--num-envs",
+            str(num_envs),
+            "--iterations",
+            str(max_iterations),
+            "--seed",
+            str(seed),
+            "--log-dir",
+            seed_dir,
+        ]
+        print(f"training seed {seed} in {seed_dir}", flush=True)
+        subprocess.run(cmd, check=True)
+        summaries.append(json.loads((Path(seed_dir) / "summary.json").read_text()))
+
+    aggregate = aggregate_seed_summaries(summaries)
+    aggregate.update(
+        {
+            "num_envs": num_envs,
+            "iterations": max_iterations,
+            "log_root": log_root,
+        }
+    )
+    out_path = Path(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(aggregate, indent=2) + "\n")
+    print(json.dumps(aggregate, indent=2))
+    print(f"wrote {out_path}")
+    print("CHAAL_DONE")
+    return aggregate

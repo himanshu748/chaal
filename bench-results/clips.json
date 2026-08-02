@@ -1,4 +1,7 @@
 {
+  "protocol": "legacy-command-observation-v1",
+  "status": "superseded",
+  "warning": "The first policy action and each 4-second boundary observed a stale command. Rerun scripts/render_clips.py before using these tracking-error values.",
   "checkpoint": "runs/go2-4096/model_499.pt",
   "clips": [
     {

@@ -102,6 +102,9 @@ class Go2LocomotionEnv:
         self.actions = z(num_envs, self.num_actions)
         self.last_actions = z(num_envs, self.num_actions)
         self.commands = z(num_envs, 3)
+        # Evaluation disables automatic sampling and injects a precomputed
+        # schedule so every physical condition receives identical commands.
+        self.auto_resample_commands = True
         self.obs_buf = z(num_envs, self.num_obs)
         self.rew_buf = z(num_envs)
         self.reset_buf = torch.ones(num_envs, device=dev, dtype=torch.bool)
@@ -135,6 +138,14 @@ class Go2LocomotionEnv:
         self.commands[envs_idx, 1] = _rand(*t.lin_vel_y, n, self.device)
         self.commands[envs_idx, 2] = _rand(*t.ang_vel_z, n, self.device)
 
+    def set_commands(self, commands: torch.Tensor) -> None:
+        """Inject an explicit command batch and refresh policy observations."""
+        expected = (self.num_envs, 3)
+        if tuple(commands.shape) != expected:
+            raise ValueError(f"commands must have shape {expected}, got {tuple(commands.shape)}")
+        self.commands.copy_(commands.to(device=self.device, dtype=self.commands.dtype))
+        self._build_obs()
+
     # ---- core loop ------------------------------------------------------
 
     def step(self, actions: torch.Tensor):
@@ -148,7 +159,8 @@ class Go2LocomotionEnv:
 
         resample_every = int(self.task.resample_s / self.task.dt)
         due = (self.episode_length_buf % resample_every == 0).nonzero(as_tuple=False).flatten()
-        self._resample_commands(due)
+        if self.auto_resample_commands:
+            self._resample_commands(due)
 
         self._check_termination()
         self.rew_buf[:] = 0.0
@@ -246,7 +258,8 @@ class Go2LocomotionEnv:
 
         self.episode_length_buf[envs_idx] = 0
         self.reset_buf[envs_idx] = True
-        self._resample_commands(envs_idx)
+        if self.auto_resample_commands:
+            self._resample_commands(envs_idx)
 
     @property
     def mean_episode_return(self) -> float:

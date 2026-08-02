@@ -3,18 +3,20 @@
 A Unitree Go2 quadruped learns to walk on a command, and every part of that
 happens on one AMD Radeon GPU: the physics of 4096 robots stepping in parallel,
 the policy that controls them, and the PPO updates that train it. Nothing is
-offloaded, and no pretrained policy is used. Training from scratch to a policy
-that tracks velocity commands to within **0.096 m/s** takes **8 minutes 41
-seconds** and 49.2 million environment steps.
+offloaded, and no pretrained policy is used. The committed seed-1 reference run
+trains from scratch in **8 minutes 41 seconds** over 49.2 million environment
+steps. Multi-seed training and a paired full-episode robustness protocol are now
+first-class commands, so a single run is no longer presented as uncertainty.
 
 Built for the AMD AI DevMaster Hackathon, Track 3: Physical AI. Simulation is
 Genesis on its `gs.amdgpu` backend, learning is PPO via rsl_rl, both on ROCm.
 
 ## Watch it walk
 
-**[youtu.be/MQitVuttx-w](https://youtu.be/MQitVuttx-w)**, 3 m 37 s. Four gaits
-rendered from the trained checkpoint, then the measured results. The same file
-is committed here as `demo-video.mp4`.
+**[youtu.be/MQitVuttx-w](https://youtu.be/MQitVuttx-w)**, 3 m 37 s. The gait
+footage is from the trained checkpoint. Its result cards show the original v1
+robustness run, which is now marked superseded; regenerate the video after the
+paired v2 rerun. The same historical file is committed as `demo-video.mp4`.
 
 ## Run it
 
@@ -27,7 +29,7 @@ apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libosmesa6
 ```
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -e .
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/chaal doctor
 ```
 
@@ -43,20 +45,26 @@ gl_platform:     libEGL.so.1
 ready
 ```
 
-Train, evaluate, benchmark:
+Train three independent seeds, evaluate with paired commands for a full episode,
+benchmark, and run the CPU-only protocol tests:
 
 ```bash
-.venv/bin/chaal train --num-envs 4096 --iterations 500 --log-dir runs/go2
-.venv/bin/chaal evaluate runs/go2/model_499.pt --num-envs 512
+.venv/bin/chaal train-seeds --seeds 1,2,3 --num-envs 4096 --iterations 500
+.venv/bin/chaal evaluate checkpoints/go2-4096-model_499.pt --num-envs 512 --seconds 20 --eval-seed 2026
 .venv/bin/chaal bench --envs 256,512,1024,2048,4096,8192
+.venv/bin/chaal bench-update --num-envs 8192 --mini-batches 1,2,4,8
+PYTHONPATH=. .venv/bin/python -m pytest tests -q
 ```
+
+The Dockerfile pins the ROCm, Ubuntu, Python, PyTorch, Genesis and rsl_rl
+versions and includes the checkpoint, benchmark evidence and protocol tests.
 
 ## What the GPU actually does
 
 Every number below was measured on one Radeon PRO (`gfx1100`, RDNA 3, 48 GB)
 through ROCm 7.2.4. The raw JSON is in `bench-results/`.
 
-### Training
+### Training, seed-1 reference run
 
 | | |
 |---|---|
@@ -68,6 +76,10 @@ through ROCm 7.2.4. The raw JSON is in `bench-results/`.
 | Per iteration | 1.042 s |
 | Final mean reward | 811.94 |
 | Mean episode length | 999.78 of a 1000-step cap |
+
+This is one seed, so it is a reference measurement rather than a variance
+estimate. `chaal train-seeds` writes every run plus mean, sample standard
+deviation, minimum and maximum to `bench-results/training-multiseed.json`.
 
 Mean episode length that close to the cap would also be what standing still
 looks like, so it is not evidence on its own. The velocity tracking term
@@ -99,6 +111,11 @@ the bottleneck and the PPO update becomes it**, so more parallelism buys
 simulation you cannot use. Anyone sizing a run on this hardware wants to know
 that, and benchmarking only the simulator hides it completely.
 
+`chaal bench-update` now screens PPO mini-batch counts at that crossover while
+holding rollout data and five learning epochs fixed. It reports throughput only;
+a faster profile does not become the default until `train-seeds` also validates
+learning quality.
+
 Memory never enters into it. The largest configuration peaks at 3.42 GB on a
 48 GB card. The limit is arithmetic in the update, not capacity.
 
@@ -106,25 +123,19 @@ Quoting the physics column alone would make this look 3 to 12 times better than
 it is, depending where you took the number. Both are measured and both are in
 the JSON.
 
-## Does it survive anything it was not trained on?
+## Paired full-episode robustness protocol
 
 Training randomises the velocity command and nothing else. Mass, friction and
-disturbances are never varied, so every row below except the baseline is
-off-distribution. 512 environments, 10 simulated seconds each.
+disturbances are never varied, so every perturbation is off-distribution. The v2
+evaluator precomputes one command schedule, replays it for all conditions over
+the full 20-second episode, and pairs push directions across magnitudes. It
+writes both schedule SHA-256 fingerprints beside the results.
 
-| condition | survival | tracking error | return |
-|---|---|---|---|
-| baseline | 99.8% | 0.096 m/s | 477.1 |
-| payload 3 kg | 100.0% | 0.106 m/s | 470.0 |
-| payload 6 kg | 99.8% | 0.123 m/s | 450.7 |
-| friction 0.5 | 100.0% | 0.113 m/s | 466.0 |
-| friction 0.3 | 97.9% | 0.175 m/s | 431.0 |
-| friction 0.2 | 91.2% | 0.288 m/s | 363.3 |
-| push 0.5 m/s | 99.8% | 0.117 m/s | 462.4 |
-| push 1.0 m/s | 98.6% | 0.147 m/s | 444.3 |
-
-Survival on its own would be a dishonest metric, because a policy that freezes
-never falls, so tracking error is reported beside it in every row.
+The committed `bench-results/robustness.json` is explicitly marked
+`legacy-unpaired-v1`. Its old 10-second values are retained for provenance but
+are not repeated here as current claims. Run the command above on Radeon to
+replace it with `chaal-robustness-paired-v2`. Survival and tracking error will
+again be reported together after that rerun.
 
 ## Two things that cost time, written down so they cost you less
 
@@ -137,10 +148,12 @@ PyOpenGL `AttributeError` that never mentions the real cause. Reported as
 and closed as intended, the rendering being mandatory by design. The error
 message was the part left standing, so it went upstream as a patch:
 [genesis-world#3145](https://github.com/Genesis-Embodied-AI/genesis-world/pull/3145).
+The patch was merged upstream.
 
 **`set_friction()` on one entity does nothing.** Genesis resolves a contact pair
 by taking the larger of the two surfaces' friction, so changing only the robot
-while the ground sits at its default of 1.0 is a silent no-op. Measured directly:
+while the ground sits at its default of 1.0 is a silent no-op. The historical
+exploratory sweep below exposed it, but predates the paired command protocol:
 
 | robot mu | plane mu | survival | tracking error |
 |---|---|---|---|
@@ -154,6 +167,8 @@ was really the baseline measured a second time. It does not raise, it does not
 warn, and the number looks reasonable. Contributed as measurements to the
 existing
 [genesis-world#2718](https://github.com/Genesis-Embodied-AI/genesis-world/issues/2718).
+The corrected `scripts/friction_probe.py` writes paired full-episode v2 results;
+the exact differences above remain provenance until that Radeon rerun.
 
 Set both:
 
@@ -168,10 +183,13 @@ plane.set_friction(mu)
 |---|---|
 | `chaal/env.py` | the Go2 velocity-tracking environment, fully vectorised |
 | `chaal/train.py` | PPO configuration and the training entry point |
+| `chaal/schedule.py` | deterministic paired command and push schedules |
+| `chaal/results.py` | transparent multi-seed aggregation |
 | `chaal/bench.py` | the environment-count sweep, physics and training separately |
 | `chaal/eval.py` | robustness conditions and their metrics |
-| `chaal/cli.py` | `doctor`, `train`, `bench`, `evaluate` |
+| `chaal/cli.py` | `doctor`, `train`, `train-seeds`, `bench`, `evaluate` |
 | `scripts/render.py` | renders a checkpoint to video, kept out of the training path |
+| `tests/` | CPU-only checks for pairing, fingerprints and aggregation |
 | `bench-results/` | the raw JSON behind every number above |
 
 ## Licence

@@ -59,8 +59,11 @@ for c in d["clips"]:
     if vx: parts.append(f"{vx} m/s forward" if vx > 0 else f"{abs(vx)} m/s backwards")
     if vy: parts.append(f"{abs(vy)} m/s sideways")
     if wz: parts.append(f"{wz} rad/s turn")
-    print(f"{c['file']}\tCommanded {', '.join(parts)}\t"
-          f"tracking error {c['mean_tracking_error_ms']:.3f} m/s")
+    if d.get("protocol") == "chaal-clips-fixed-command-v2":
+        detail = f"tracking error {c['mean_tracking_error_mps']:.3f} m/s"
+    else:
+        detail = "legacy tracking metric, fixed-command v2 rerun required"
+    print(f"{c['file']}\tCommanded {', '.join(parts)}\t{detail}")
 PY
 )
 

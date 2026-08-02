@@ -1,4 +1,5 @@
 {
+  "protocol": "chaal-scaling-sim-and-train-v1",
   "device": "gfx1100",
   "vram_gb": 48.0,
   "torch": "2.10.0+rocm7.2.4.git3d3aa833",

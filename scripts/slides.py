@@ -25,13 +25,28 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _font(size: int, bold: bool = False, mono: bool = False):
-    names = (
-        ["/System/Library/Fonts/Menlo.ttc"] if mono else
-        ["/System/Library/Fonts/HelveticaNeue.ttc", "/System/Library/Fonts/Helvetica.ttc"]
-    )
-    for n in names:
+    if mono:
+        names = [
+            ("/System/Library/Fonts/Menlo.ttc", 0),
+            (
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+                if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                0,
+            ),
+        ]
+    else:
+        names = [
+            ("/System/Library/Fonts/HelveticaNeue.ttc", 1 if bold else 0),
+            ("/System/Library/Fonts/Helvetica.ttc", 1 if bold else 0),
+            (
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+                if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                0,
+            ),
+        ]
+    for name, index in names:
         try:
-            return ImageFont.truetype(n, size, index=1 if (bold and not mono) else 0)
+            return ImageFont.truetype(name, size, index=index)
         except OSError:
             continue
     return ImageFont.load_default()
@@ -85,7 +100,10 @@ def build(out_dir: str) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     made = []
 
-    summary = json.loads((ROOT / "runs/go2-4096/summary.json").read_text())
+    summary_path = ROOT / "runs/go2-4096/summary.json"
+    if not summary_path.exists():
+        summary_path = ROOT / "bench-results/training-summary.json"
+    summary = json.loads(summary_path.read_text())
     scaling = json.loads((ROOT / "bench-results/scaling.json").read_text())
     large = json.loads((ROOT / "bench-results/scaling-large.json").read_text())
     robust = json.loads((ROOT / "bench-results/robustness.json").read_text())
@@ -100,7 +118,7 @@ def build(out_dir: str) -> list[Path]:
             ("wall clock", f"{summary['wall_seconds']:.1f} s"),
             ("experience", f"{summary['total_env_steps']:,} env-steps"),
             ("throughput", f"{summary['env_steps_per_second']:,.0f} env-steps/s"),
-            ("final mean reward", "811.94"),
+            ("recent mean episode return", f"{summary['mean_episode_return']:.2f}"),
             ("device", summary["device"]),
         ]
         y = 260
@@ -126,22 +144,39 @@ def build(out_dir: str) -> list[Path]:
     made.append(slide("03-scaling", out, scale))
 
     def robustness(d):
+        if robust.get("protocol") != "chaal-robustness-paired-v2":
+            _header(d, "Robustness v2 rerun required",
+                    "the committed 10-second table is marked legacy-unpaired-v1")
+            lines = [
+                "20-second full episodes",
+                "one command schedule replayed in every condition",
+                "paired push directions across magnitudes",
+                "evaluation seed and schedule hashes stored in JSON",
+                "no v2 numbers claimed before the Radeon rerun",
+            ]
+            y = 270
+            for line in lines:
+                d.text((110, y), "-", font=_font(30), fill=ACCENT)
+                d.text((150, y), line, font=_font(30), fill=FG)
+                y += 64
+            return
+
         _header(d, "Things it was never trained on",
-                "training randomised the command and nothing else")
+                "paired commands over one full episode")
         rows = []
         for name, r in robust["conditions"].items():
+            err = r["mean_tracking_error_mps"]
             rows.append((f"{name:<14}", f"{r['survival_rate'] * 100:>6.1f}%",
-                         f"{r['mean_tracking_error_ms']:>8.3f} m/s",
-                         f"{r['mean_return']:>8.1f}"))
+                         f"{err:>8.3f} m/s", f"{r['mean_return']:>8.1f}"))
         _table(d, 250, ("condition", "survival", "tracking error", "return"),
                rows, (330, 210, 290, 200))
-        d.text((92, 700), "Survival alone would be a bad metric: a policy that freezes never falls.",
+        d.text((92, 700), "Every row replays the command schedule fingerprint stored in JSON.",
                font=_font(26), fill=DIM)
     made.append(slide("04-robustness", out, robustness))
 
     def friction(d):
         _header(d, "The result that was wrong",
-                "set_friction() on one surface is a silent no-op")
+                "historical sweep: set_friction() on one surface is a silent no-op")
         rows = [
             ("1.0", "1.0", "1.000", "0.0972 m/s"),
             ("0.2", "1.0", "1.000", "0.0973 m/s"),
@@ -156,7 +191,7 @@ def build(out_dir: str) -> list[Path]:
         d.text((92, 680),
                "No error, no warning, and a plausible number that is really the baseline.",
                font=_font(26), fill=DIM)
-        d.text((92, 726), "Measured, then contributed to genesis-world#2718",
+        d.text((92, 726), "Paired 20-second v2 rerun required for current quantitative claims",
                font=_font(24), fill=GOOD)
     made.append(slide("05-friction", out, friction))
 
@@ -188,13 +223,13 @@ def build(out_dir: str) -> list[Path]:
     made.append(slide("06-egl", out, egl))
 
     def close(d):
-        _header(d, "Chaal", "every number reproducible from the committed JSON")
+        _header(d, "Chaal", "claims tied to protocol-tagged evidence")
         rows = [
             "8 m 41 s from random initialisation to a walking policy",
             "49.2 million environment steps, all on one gfx1100",
-            "0.096 m/s velocity tracking error",
-            "survives 6 kg of payload and 1 m/s shoves",
-            "two findings reported upstream to Genesis",
+            "paired full-episode robustness schedules with fingerprints",
+            "multi-seed training reports mean and sample spread",
+            "an actionable EGL error patch merged upstream",
         ]
         y = 280
         for r in rows:

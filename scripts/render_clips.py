@@ -38,16 +38,15 @@ results: list[dict] = []
 for name, cmd, label in CLIPS:
     obs, _ = env.reset()
     command = torch.tensor(cmd, device=env.device)
-    env.commands[:] = command
+    env.auto_resample_commands = False
+    env.set_commands(command.unsqueeze(0))
+    obs = env.get_observations()
 
     env.camera.start_recording(save_to_filename=name, fps=fps)
     tracked = 0.0
     with torch.no_grad():
         for _ in range(steps):
             obs, _, _, _ = env.step(policy(obs))
-            # Hold the command: the clip should show one clear gait, not the
-            # resampling the training environment does every 4 seconds.
-            env.commands[:] = command
             tracked += float(torch.norm(env.commands[0, :2] - env.base_lin_vel[0, :2]))
             pos = env.base_pos[0].tolist()
             env.camera.set_pose(
@@ -58,13 +57,17 @@ for name, cmd, label in CLIPS:
     env.camera.stop_recording()
     err = tracked / steps
     results.append({"file": name, "command": list(cmd), "label": label,
-                    "seconds": seconds, "mean_tracking_error_ms": round(err, 4)})
+                    "seconds": seconds, "mean_tracking_error_mps": round(err, 4)})
     print(f"{name:<20} {label:<34} mean tracking error {err:.3f} m/s", flush=True)
 
 # The video captions are generated from this file rather than typed into the
 # assembly script, so a caption cannot claim a number the clip did not produce.
 out = Path("bench-results/clips.json")
 out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps({"checkpoint": ckpt, "clips": results}, indent=2) + "\n")
+out.write_text(json.dumps({
+    "protocol": "chaal-clips-fixed-command-v2",
+    "checkpoint": ckpt,
+    "clips": results,
+}, indent=2) + "\n")
 print(f"wrote {out}")
 print("CHAAL_DONE")
